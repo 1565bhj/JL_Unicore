@@ -1,0 +1,364 @@
+/**
+ * @file lv_port_disp_templ.c
+ *
+ */
+
+/*Copy this file as "lv_port_disp.c" and set this value to "1" to enable content*/
+#if 1
+
+/*********************
+ *      INCLUDES
+ *********************/
+#define BOOL_DEFINE_CONFLICT
+#include "lv_port_disp.h"
+#include "app_config.h"
+//#include "lcd_drive.h"
+
+/*********************
+ *      DEFINES
+ *********************/
+#ifndef MY_DISP_HOR_RES
+#warning Please define or replace the macro MY_DISP_HOR_RES with the actual screen width, default value 320 is used for now.
+#define MY_DISP_HOR_RES    320
+#endif
+
+#ifndef MY_DISP_VER_RES
+#warning Please define or replace the macro MY_DISP_HOR_RES with the actual screen height, default value 240 is used for now.
+#define MY_DISP_VER_RES    240
+#endif
+
+/**********************
+ *      TYPEDEFS
+ **********************/
+
+/**********************
+ *  STATIC PROTOTYPES
+ **********************/
+static void disp_init(void);
+
+static void disp_flush(lv_disp_drv_t *disp_drv, const lv_area_t *area, lv_color_t *color_p);
+
+/**********************
+ *  STATIC VARIABLES
+ **********************/
+static lv_disp_drv_t disp_drv;                         /*Descriptor of a display driver*/
+
+/**********************
+ *      MACROS
+ **********************/
+#define THREE_FB_ACCELERATION  //利用双核双线程+3FB加速 ,防止mcu lcd刷新完还空隙闲着,某些场景能够提升1-2帧
+
+static int disp_width = 0;
+static int disp_hight = 0;
+
+#ifdef THREE_FB_ACCELERATION
+#include "os/os_api.h"
+#include "spinlock.h"
+static OS_SEM mcu_lcd_physics_flush_sem, mcu_lcd_physics_flush_end_sem;
+//static lv_color_t buf_3_3[MY_DISP_HOR_RES * MY_DISP_VER_RES] __attribute__((aligned(4)));            /*3th screen sized buffer*/
+
+struct lv_fb_t {
+    lv_color_t *fb;
+    lv_area_t area;
+};
+static struct lv_fb_t cur_disp;/*当前 LCD 的显示显存*/
+volatile static struct lv_fb_t next_disp;/* next_fb地址 */
+static struct lv_fb_t next_offline_disp;/* 上一帧online_fb，也是下一帧offline_fb */
+static spinlock_t fb_lock; //双核互斥锁
+#endif
+
+
+void __attribute__((weak)) lvgl_disp_init(void)
+{
+    //user_lcd_init();
+}
+int __attribute__((weak)) lvgl_disp_get_width_hight(int *width, int *hight)
+{
+    if (width && hight) {
+        *width = 240;
+        *hight = 320;
+    }
+    return 0;
+}
+void __attribute__((weak)) lvgl_disp_flush(int xs, int xe, int ys, int ye, unsigned char *img)
+{
+    //lcd_lvgl_full(xs, xe, ys, ye, img);
+}
+
+int __attribute__((weak)) lvgl_disp_data_rotate(unsigned char *src, unsigned char *dst, int rgb_depth, int width, int height, int rotate_angle)
+{
+    return 0;
+}
+
+int __attribute__((weak)) lvgl_disp_rounder_cb(lv_disp_drv_t *disp_drv, lv_area_t *area)
+{
+    return 0;
+}
+
+int __attribute__((weak)) lvgl_disp_area_enable(void)
+{
+    return 0;
+}
+
+/**********************
+ *   GLOBAL FUNCTIONS
+ **********************/
+
+void lv_port_disp_init(void)
+{
+    /*-------------------------
+     * Initialize your display
+     * -----------------------*/
+    disp_init();
+
+    /*-----------------------------
+     * Create a buffer for drawing
+     *----------------------------*/
+
+    /**
+     * LVGL requires a buffer where it internally draws the widgets.
+     * Later this buffer will passed to your display driver's `flush_cb` to copy its content to your display.
+     * The buffer has to be greater than 1 display row
+     *
+     * There are 3 buffering configurations:
+     * 1. Create ONE buffer:
+     *      LVGL will draw the display's content here and writes it to your display
+     *
+     * 2. Create TWO buffer:
+     *      LVGL will draw the display's content to a buffer and writes it your display.
+     *      You should use DMA to write the buffer's content to the display.
+     *      It will enable LVGL to draw the next part of the screen to the other buffer while
+     *      the data is being sent form the first buffer. It makes rendering and flushing parallel.
+     *
+     * 3. Double buffering
+     *      Set 2 screens sized buffers and set disp_drv.full_refresh = 1.
+     *      This way LVGL will always provide the whole rendered screen in `flush_cb`
+     *      and you only need to change the frame buffer's address.
+     */
+
+    lvgl_disp_get_width_hight(&disp_width, &disp_hight);//获取应用层的屏幕分辨率
+#if 0
+    /* Example for 1) */
+    static lv_disp_draw_buf_t draw_buf_dsc_1;
+    static lv_color_t buf_1[MY_DISP_HOR_RES * 10] __attribute__((aligned(4)));    /*A buffer for 10 rows*/
+    lv_disp_draw_buf_init(&draw_buf_dsc_1, buf_1, NULL, MY_DISP_HOR_RES * 10);   /*Initialize the display buffer*/
+#endif
+
+#if 0
+    /* Example for 2) */
+    static lv_disp_draw_buf_t draw_buf_dsc_2;
+    static lv_color_t buf_2_1[MY_DISP_HOR_RES * 10] __attribute__((aligned(4)));                        /*A buffer for 10 rows*/
+    static lv_color_t buf_2_2[MY_DISP_HOR_RES * 10] __attribute__((aligned(4)));                        /*An other buffer for 10 rows*/
+    lv_disp_draw_buf_init(&draw_buf_dsc_2, buf_2_1, buf_2_2, MY_DISP_HOR_RES * 10);   /*Initialize the display buffer*/
+#endif
+
+#if 1
+//    static lv_color_t buf_3_1[MY_DISP_HOR_RES * MY_DISP_VER_RES] __attribute__((aligned(4)));            /*A screen sized buffer*/
+//    static lv_color_t buf_3_2[MY_DISP_HOR_RES * MY_DISP_VER_RES] __attribute__((aligned(4)));            /*Another screen sized buffer*/
+    lv_color_t *buf_3_1 = lv_mem_alloc(disp_width * disp_hight * sizeof(lv_color_t));
+    lv_color_t *buf_3_2 = NULL;
+    lv_color_t *buf_3_3 = NULL;
+    if (!buf_3_1) {
+        printf("error in lvgl buf_3_1 malloc \n\n");
+        return ;
+    }
+    lv_memset_00(buf_3_1, disp_width * disp_hight * sizeof(lv_color_t));
+
+//    buf_3_2 = lv_mem_alloc(disp_width * disp_hight * sizeof(lv_color_t));
+//    if (!buf_3_2) {
+//        lv_mem_free(buf_3_1);
+//        buf_3_1 = NULL;
+//        printf("error in lvgl buf_3_1 malloc \n\n");
+//        return ;
+//    }
+//    lv_memset_00(buf_3_2, disp_width * disp_hight * sizeof(lv_color_t));
+
+    /* Example for 3) also set disp_drv.full_refresh = 1 below*/
+    static lv_disp_draw_buf_t draw_buf_dsc_3;
+
+#ifdef THREE_FB_ACCELERATION
+    buf_3_3 = lv_mem_alloc(disp_width * disp_hight * sizeof(lv_color_t));
+    if (!buf_3_3) {
+        lv_mem_free(buf_3_1);
+        if (buf_3_2) {
+            lv_mem_free(buf_3_2);
+        }
+        buf_3_1 = NULL;
+        buf_3_2 = NULL;
+        printf("error in lvgl buf_3_1 malloc \n\n");
+        return ;
+    }
+    lv_memset_00(buf_3_3, disp_width * disp_hight * sizeof(lv_color_t));
+#endif
+
+    lv_disp_draw_buf_init(&draw_buf_dsc_3, buf_3_1, buf_3_2, buf_3_3,
+                          MY_DISP_HOR_RES * MY_DISP_VER_RES);   /*Initialize the display buffer*/
+#endif
+    /*-----------------------------------
+     * Register the display in LVGL
+     *----------------------------------*/
+
+    lv_disp_drv_init(&disp_drv);                    /*Basic initialization*/
+
+    /*Set up the functions to access to your display*/
+
+    /*Set the resolution of the display*/
+    disp_drv.hor_res = disp_width;//MY_DISP_HOR_RES;
+    disp_drv.ver_res = disp_hight;//MY_DISP_VER_RES;
+
+    /*Used to copy the buffer's content to the display*/
+    disp_drv.flush_cb = disp_flush;
+    disp_drv.rounder_cb = lvgl_disp_rounder_cb;
+
+
+    /*Set a display buffer*/
+    disp_drv.draw_buf = &draw_buf_dsc_3;
+
+    /*Required for Example 3)*/
+#ifdef THREE_FB_ACCELERATION //3FB BUG NEED FIX
+    disp_drv.full_refresh = 1; //0:局部区域重绘,适合MCU屏, 1:适合RGB屏,整帧刷
+#endif
+
+    /*Finally register the driver*/
+    lv_disp_drv_register(&disp_drv);
+
+#ifdef THREE_FB_ACCELERATION
+    /* next_offline_fb 变量保存下一帧的 offline_fb 地址  */
+    next_offline_disp.fb = buf_3_3;
+    next_disp.fb = next_offline_disp.fb;
+
+    /* 调用系统API把 online_fb 的地址设置为当前 LCD 的显示显存 */
+    cur_disp.fb = buf_3_2;
+
+    lcd_interface_set_non_block(0); //因为有专用线程, 因此使用阻塞方式释放cpu
+    os_sem_create(&mcu_lcd_physics_flush_sem, 0);
+    os_sem_create(&mcu_lcd_physics_flush_end_sem, 1);
+    void lvgl_lcd_draw_task(void *p);
+    thread_fork("lvgl_lcd_draw_task", 29, 512, 0, NULL, lvgl_lcd_draw_task, NULL);
+#endif
+}
+
+/**********************
+ *   STATIC FUNCTIONS
+ **********************/
+
+
+volatile bool disp_flush_enabled = true;
+
+/* Enable updating the screen (the flushing process) when disp_flush() is called by LVGL
+ */
+void disp_enable_update(void)
+{
+    disp_flush_enabled = true;
+}
+
+/* Disable updating the screen (the flushing process) when disp_flush() is called by LVGL
+ */
+void disp_disable_update(void)
+{
+    disp_flush_enabled = false;
+}
+
+#ifdef THREE_FB_ACCELERATION
+static void lv_lcd_draw_trig(const lv_area_t *area)
+{
+    /* 等到s_next_fb空闲同步已完成 */
+    os_sem_pend(&mcu_lcd_physics_flush_end_sem, 0);
+
+    spin_lock(&fb_lock);
+    /* 将绘制好的 offline_fb 设置为 next_fb */
+    lv_disp_draw_buf_t *draw_buf = lv_disp_get_draw_buf(_lv_refr_get_disp_refreshing());
+
+    if (!lvgl_disp_data_rotate(draw_buf->buf_act, next_disp.fb, LV_COLOR_DEPTH, disp_width, disp_hight, 0)) {
+        next_offline_disp.fb = cur_disp.fb ? cur_disp.fb : next_offline_disp.fb;
+        next_disp.fb = draw_buf->buf_act;
+        if (disp_drv.full_refresh == 0) {
+            memcpy((void *)&next_disp.area, area, sizeof(lv_area_t));
+        }
+        /* 把上一帧的 online_fb 作为下一帧的 offline_fb */
+        draw_buf->buf_act = next_offline_disp.fb;
+    }
+    spin_unlock(&fb_lock);
+
+    /*os_sem_set(&mcu_lcd_physics_flush_sem,0);*/
+    os_sem_post(&mcu_lcd_physics_flush_sem);
+}
+
+void lvgl_lcd_draw_task(void *p)
+{
+    while (1) {
+        os_sem_pend(&mcu_lcd_physics_flush_sem, 0);
+        if (next_disp.fb) {
+            spin_lock(&fb_lock);
+
+            /* next_offline_fb 变量保存上一帧的 online_fb 地址 */
+            next_offline_disp.fb = cur_disp.fb ? cur_disp.fb : next_disp.fb;
+
+            /* 调用系统API把 online_fb 的地址设置为当前 LCD 的显示显存 */
+            if (disp_drv.full_refresh == 0) {
+                memcpy(&cur_disp.area, (const void *)&next_disp.area, sizeof(lv_area_t));
+            }
+            spin_unlock(&fb_lock);
+            if (cur_disp.fb) {//有一个显存缓冲区则立马post信号量
+                os_sem_post(&mcu_lcd_physics_flush_end_sem);
+            }
+            if (disp_drv.full_refresh == 0 && cur_disp.fb) {
+                lvgl_disp_flush(cur_disp.area.x1, cur_disp.area.x2, cur_disp.area.y1, cur_disp.area.y2, cur_disp.fb);
+            } else {
+                lvgl_disp_flush(0, disp_width - 1, 0, disp_hight - 1, cur_disp.fb ? cur_disp.fb : next_disp.fb);
+            }
+            if (!cur_disp.fb) {//没有显存缓冲区则等待发送完成再post信号量
+                os_sem_post(&mcu_lcd_physics_flush_end_sem);
+            }
+        }
+    }
+}
+#endif
+
+/*Initialize your display and the required peripherals.*/
+static void disp_init(void)
+{
+    /*You code here*/
+    lvgl_disp_init();
+}
+
+/*Flush the content of the internal buffer the specific area on the display
+ *You can use DMA or any hardware acceleration to do this operation in the background but
+ *'lv_disp_flush_ready()' has to be called when finished.*/
+static void disp_flush(lv_disp_drv_t *disp_drv, const lv_area_t *area, lv_color_t *color_p)
+{
+    if (disp_flush_enabled) {
+        lv_disp_draw_buf_t *draw_buf = lv_disp_get_draw_buf(_lv_refr_get_disp_refreshing());
+        if (draw_buf->flushing_last) {
+#if 1
+            static unsigned int time_lapse_hdl;
+            static unsigned char fps_cnt;
+            ++fps_cnt;
+            unsigned int tdiff = time_lapse(&time_lapse_hdl, 1000);
+            if (tdiff) {
+                printf("lv draw %d fps\n", fps_cnt *  1000 / tdiff);
+                fps_cnt = 0;
+            }
+            /*return;//仅统计软件渲染性能*/
+#endif
+        }
+#ifdef THREE_FB_ACCELERATION
+        if (!lvgl_disp_area_enable()) {
+            lv_lcd_draw_trig(area);
+        } else
+#endif
+        {
+            lvgl_disp_flush(area->x1, area->x2, area->y1, area->y2, color_p);
+        }
+
+        /*IMPORTANT!!!
+         *Inform the graphics library that you are ready with the flushing*/
+        lv_disp_flush_ready(disp_drv);
+    }
+}
+
+#else /*Enable this file at the top*/
+
+/*This dummy typedef exists purely to silence -Wpedantic.*/
+typedef int keep_pedantic_happy;
+#endif

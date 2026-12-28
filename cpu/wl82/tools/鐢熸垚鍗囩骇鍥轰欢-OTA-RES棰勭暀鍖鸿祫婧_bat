@@ -1,0 +1,76 @@
+@echo off
+
+cd /d %~dp0
+
+if exist upgrade\update-ota-res.ufw del /q upgrade\update-ota-res.ufw
+if exist wifi-ota\update-ota-res.ufw del /q wifi-ota\update-ota-res.ufw
+
+call .\download-res.bat
+if not "%errorlevel%"=="0" (
+    echo [ERROR] Resource OTA generation failed. No old package was published.
+    pause
+    exit /b 1
+)
+
+if not exist db_update_files_data.bin (
+    echo [ERROR] db_update_files_data.bin is missing.
+    pause
+    exit /b 1
+)
+
+findstr /m /c:"update_data" db_update_files_data.bin >nul
+if not "%errorlevel%"=="0" (
+    echo [ERROR] update_data is missing from the resource OTA package.
+    pause
+    exit /b 1
+)
+
+findstr /m /c:"AUPACKRES" db_update_files_data.bin >nul
+if not "%errorlevel%"=="0" (
+    echo [ERROR] AUPACKRES is missing from the resource OTA package.
+    pause
+    exit /b 1
+)
+
+findstr /m /c:"UIPACKRES" db_update_files_data.bin >nul
+if not "%errorlevel%"=="0" (
+    echo [ERROR] UIPACKRES is missing from the resource OTA package.
+    pause
+    exit /b 1
+)
+
+findstr /m /c:"app_core" db_update_files_data.bin >nul
+if "%errorlevel%"=="0" (
+    echo [ERROR] app_core was unexpectedly included in the resource OTA package.
+    pause
+    exit /b 1
+)
+cls
+
+if not exist upgrade md upgrade
+if not exist wifi-ota md wifi-ota
+
+@echo *********************************************************************
+@echo 			        AC791N SDK 升级文件生成
+@echo %date%
+@echo *********************************************************************
+
+echo [ 升级方式选择 OTA : HTTP、FTP升级、虚拟U盘升级方式-只支持双备]
+
+copy /y db_update_files_data.bin upgrade\update-ota-res.ufw >nul
+if not "%errorlevel%"=="0" (
+    echo [ERROR] Failed to copy the resource OTA package to upgrade.
+    pause
+    exit /b 1
+)
+echo [OK]升级文件已经在当前upgrade目录下生成，升级文件名称：update-ota-res.ufw
+
+copy /y db_update_files_data.bin wifi-ota\update-ota-res.ufw >nul
+if not "%errorlevel%"=="0" (
+    echo [ERROR] Failed to copy the resource OTA package to wifi-ota.
+    pause
+    exit /b 1
+)
+
+
+pause

@@ -1,0 +1,77 @@
+# 私有唤醒词替换
+
+## 一、dev_cfg.html网页配置选择唤醒词为空，则使用ifly_res资源文件作为唤醒词文件来源。
+
+### （1）mlp、kws文件替换
+
+#### 在ifly_res文件夹，把私有的kws和mlp文件放在该文件夹，注意名称和qyai.cfg里面keywords_list数组里面必须要一致。
+
+### （2）qyai_res配置文件
+
+相关选项：keywords_list_index、keywords_list、keywords、mlp、keywords_text、network_config_index。
+
+```
+{
+    "product_name": "TESTBOX",
+    "product_uuid": "UUID",
+    "product_batch": 1,
+    "product_num": 1,
+    "keywords_list_index": 0,//使用的是keywords_list第一个成员，0使用第1个，1使用第2个...
+....
+    "keywords_list": [
+        {
+            "keywords": "xy_keywords.bin",//ifly_res文件夹里面存有的文件kws名称
+            "mlp": "xy_mlp.bin",//ifly_res文件夹里面存有的文件mlp名称
+            "keywords_text": "小图小图",
+            "keywords_index": 0,//唤醒词ID，看看唤醒词是0还是1，需要把lmp kws文件替换烧录后唤醒看打印再进行修改
+            "network_config_index": 1,//配网模式ID，看看0还是1，需要把lmp kws文件替换烧录后唤醒看打印再进行修改
+            "value": "value1"
+        }
+    ],
+    "note": "NULL"
+}
+```
+
+### （3）检查board_open_dev_cfg.h文件
+
+### 确保没有定义：IFLY_KWS_MLP_CONST_ARRAY宏。
+
+
+
+## 二、dev_cfg.html网页配置选择KWS唤醒词
+
+### （1）网页配置选择了唤醒词，比如”小语小语“、”小飞小飞“、”hello fiona“。
+
+网页配置唤醒词，则使用：ifly_kws_mlp.c，对应配置文件可看ifly_kws_mlp.h。
+默认board_open_dev_cfg.h会生成：只有定义了IFLY_KWS_MLP_CONST_ARRAY，才会使用ifly_kws_mlp.c数组唤醒词资源。
+#define IFLY_KWS_MLP_CONST_ARRAY
+#define IFLY_KWS_NAME   "小语小语"
+#define CONFIG_XY_KEYWORDS
+
+### （2）如果需要改动ifly_kws_mlp.c唤醒词
+
+1）复制kws、mlp唤醒词文件放在cpu\wl82\tools\ifly_kws_res_all\目录，根据原本该文件夹的命名方式自己命名新的唤醒词，在“kws_mlp输出c文件.bat”的43行"$groups=@(" ^的首行，添加对应的文件开头命名输出，比如：
+
+文件：xt_keywords.bin，xt_mlp.bin则添加为（注意：Index='0'， IndexMax=$false;）：
+"  @{ Key='CONFIG_XT_KEYWORDS'; Prefix='xt'; Index='0'; IndexMax=$false;  Cfg='CONFIG_XT_KEYWORDS' }," ^
+
+然后双击：kws_mlp输出c文件.bat，生成ifly_kws_mlp.c和ifly_kws_mlp.h，批处理会复制ifly_kws_mlp.c和ifly_kws_mlp.h替换\apps\wifi_story_machine\iflytek\文件夹下面文件。新增ifly_kws_mlp.h如下：
+#ifdef CONFIG_XT_KEYWORDS
+#define IFLY_KWS_INDEX  0 //kws唤醒词的index序号
+/* Source: xt_keywords.bin */
+#define XT_KEYWORDS_LEN 1728
+extern const char xt_keywords[XT_KEYWORDS_LEN]  ALIGNED(4);
+#define IFLY_KEYWORDS xt_keywords
+
+/* Source: xt_mlp.bin */
+#define XT_MLP_LEN 115256
+extern const char xt_mlp[XT_MLP_LEN]  ALIGNED(4);
+#define IFLY_MLP xt_mlp
+
+#endif
+
+2）在board_open_dev_cfg.h或xxx_develop_cfg.h新增宏定义
+#define IFLY_KWS_MLP_CONST_ARRAY //开启数组资源唤醒词
+#define IFLY_KWS_NAME   "小图小图" //定义唤醒词名称
+#define CONFIG_XT_KEYWORDS  //开启“小图小图”唤醒词
+
