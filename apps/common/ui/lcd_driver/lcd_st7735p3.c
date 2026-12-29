@@ -19,10 +19,21 @@
 
 #if TCFG_LCD_ST7735P3_ENABLE
 
-/* 0°：MADCTL=0xC8，无 MV。可视区相对 GRAM 原点 COL=2 / ROW=3 */
-/* 分辨率：128 * 128*/
-#define ST7735P3_COL_OFFSET  2
-#define ST7735P3_ROW_OFFSET  3
+/* Preserve the working MADCTL/window mapping; flip rows in a separate DMA
+ * buffer so callers' pixels and the left-to-right order remain unchanged.
+ * The LCD caller mutex serializes this buffer; wait before reuse and return.
+ */
+static u8 st7735p3_flip_buffer[LCD_W * LCD_H * 2] ALIGNE(32);
+
+static u8 *ST7735P3_flip_rows(const u8 *img, u16 width, u16 height)
+{
+    const u32 row_bytes = (u32)width * 2;
+    for (u16 row = 0; row < height; row++) {
+        memcpy(st7735p3_flip_buffer + (u32)row * row_bytes,
+               img + (u32)(height - 1 - row) * row_bytes, row_bytes);
+    }
+    return st7735p3_flip_buffer;
+}
 
 void ST7735P3_SetRange(u16 xs, u16 xe, u16 ys, u16 ye)
 {
@@ -45,49 +56,51 @@ void ST7735P3_SetRange_1(u16 xs, u16 xe, u16 ys, u16 ye)
 }
 static void ST7735P3_lvgl_Fill(u16 xs, u16 xe, u16 ys, u16 ye, u8 *img)
 {
+    if (!img || xs > xe || ys > ye || xe >= LCD_W || ye >= LCD_H) {
+        return;
+    }
+    const u16 flipped_ys = LCD_H - 1 - ye;
+    const u16 flipped_ye = LCD_H - 1 - ys;
     u32 len = 0;
-
     lcd_interface_non_block_wait();
     len = (xe + 1 - xs) * (ye + 1 - ys) * 2;
-    xs += ST7735P3_COL_OFFSET;
-    xe += ST7735P3_COL_OFFSET;
-    ys += ST7735P3_ROW_OFFSET;
-    ye += ST7735P3_ROW_OFFSET;
+    u8 *flipped = ST7735P3_flip_rows(img, xe + 1 - xs, ye + 1 - ys);
     WriteCOM(0x2A);
     WriteDAT_8(xs >> 8);
     WriteDAT_8(xs);
     WriteDAT_8(xe >> 8);
     WriteDAT_8(xe);
     WriteCOM(0x2B);
-    WriteDAT_8(ys >> 8);
-    WriteDAT_8(ys);
-    WriteDAT_8(ye >> 8);
-    WriteDAT_8(ye);
+    WriteDAT_8(flipped_ys >> 8);
+    WriteDAT_8(flipped_ys);
+    WriteDAT_8(flipped_ye >> 8);
+    WriteDAT_8(flipped_ye);
     WriteCOM(0x2c);
-    WriteDAT_DMA(img, len);
+    WriteDAT_DMA(flipped, len);
+    lcd_interface_non_block_wait();
 }
-/* 全屏开窗：带 COL/ROW 偏移，与 Fill / clear / init 一致 */
+
 static void ST7735P3_set_full_window(void)
 {
-    u16 x0 = ST7735P3_COL_OFFSET;
-    u16 x1 = ST7735P3_COL_OFFSET + LCD_W - 1;
-    u16 y0 = ST7735P3_ROW_OFFSET;
-    u16 y1 = ST7735P3_ROW_OFFSET + LCD_H - 1;
+    const u16 xe = LCD_W - 1;
+    const u16 ye = LCD_H - 1;
 
     WriteCOM(0x2A);
-    WriteDAT_8(x0 >> 8);
-    WriteDAT_8(x0 & 0xff);
-    WriteDAT_8(x1 >> 8);
-    WriteDAT_8(x1 & 0xff);
+    WriteDAT_8(0);
+    WriteDAT_8(0);
+    WriteDAT_8(xe >> 8);
+    WriteDAT_8(xe & 0xff);
     WriteCOM(0x2B);
-    WriteDAT_8(y0 >> 8);
-    WriteDAT_8(y0 & 0xff);
-    WriteDAT_8(y1 >> 8);
-    WriteDAT_8(y1 & 0xff);
+    WriteDAT_8(0);
+    WriteDAT_8(0);
+    WriteDAT_8(ye >> 8);
+    WriteDAT_8(ye & 0xff);
 }
 
 void ST7735P3_clear_screen(u32 color)
 {
+    lcd_interface_non_block_wait();
+
     u8 *buf = malloc(LCD_W * LCD_H * 2);
     if (!buf) {
         printf("no men in %s \n", __func__);
@@ -97,17 +110,26 @@ void ST7735P3_clear_screen(u32 color)
         buf[2 * i] = (color >> 8) & 0xff;
         buf[2 * i + 1] = color & 0xff;
     }
-    /* 必须走带 COL/ROW 偏移的开窗，不能裸写 0x2C */
-    ST7735P3_lvgl_Fill(0, LCD_W - 1, 0, LCD_H - 1, buf);
+    ST7735P3_set_full_window();
+    WriteCOM(0x2c);
+    WriteDAT_DMA(buf, LCD_W * LCD_H * 2);
+    lcd_interface_non_block_wait();
     free(buf);
 }
 
-void ST7735P3_Fill(u8 *img, u16 len)
+void ST7735P3_Fill(u8 *img, u32 len)
 {
+    if (!img || len != sizeof(st7735p3_flip_buffer)) {
+        printf("[lcd] invalid full frame len=%u\n", (unsigned int)len);
+        return;
+    }
     lcd_interface_non_block_wait();
+    u8 *flipped = ST7735P3_flip_rows(img, LCD_W, LCD_H);
+    /* Every AVI frame starts at the same GRAM address and covers the full window. */
     ST7735P3_set_full_window();
     WriteCOM(0x2c);
-    WriteDAT_DMA(img, len);
+    WriteDAT_DMA(flipped, len);
+    lcd_interface_non_block_wait();
 }
 
 static int ST7735P3_Sleep(char on)
@@ -132,17 +154,21 @@ void st7789_shown_image(u8 *buff, u16 x_addr, u16 y_addr, u16 width, u16 height)
 
 static void ST7735P3_set_direction(int dir)
 {
-    WriteCOM(0x36);    //扫描方向控制（bit3=BGR，与模组一致）
-    if (dir == ROTATE_DEGREE_0) {
-        WriteDAT_8(0xC8);  /* MY|MX|BGR，0°，不开 MV */
+    WriteCOM(0x36);    //扫描方向控制
+    if (dir == ROTATE_DEGREE_0) { //
+#if HORIZONTAL_SCREEN
+        WriteDAT_8(0xA8);   // MY|MV|BGR
+#else
+        WriteDAT_8(0x08);   // BGR
+#endif
     } else if (dir == ROTATE_DEGREE_180) { //翻转180
 #if HORIZONTAL_SCREEN
-        WriteDAT_8(0xC8);
+        WriteDAT_8(0xC8);   // MY|MX|BGR
 #else
-        WriteDAT_8(0x08);  /* 相对竖屏 0°(0xC8) 翻转 */
+        WriteDAT_8(0x88);   // MY|BGR
 #endif
     } else if (dir == ROTATE_DEGREE_90) { //翻转90
-        WriteDAT_8(0x58);
+        WriteDAT_8(0x58);   // MV|BGR
     }
 }
 
@@ -172,42 +198,40 @@ static void ST7735P3_reset(void)
 }
 static void ST7735P3_init_code(void)
 {
-    lcd_delay(120);                //Delay 120ms
+    /* Supplier ST7735S+0.9.txt: preserve command order and parameter bytes.
+     * The SDK registration name stays ST7735P3 for board/build compatibility.
+     */
+    printf("[lcd_init] SUPPLIER_ST7735S_0P9_V1: MADCTL=C8, COLMOD=05\n");
+    lcd_delay(120); /* Retain the board's power-settle delay before Sleep Out. */
 
     WriteCOM(0x11);     //Sleep out
 
     lcd_delay(120);                //Delay 120ms
 
-    WriteCOM(0xF0);
-    WriteDAT_8(0x11);
-    WriteCOM(0xD6);
-    WriteDAT_8(0xCB);
-
     WriteCOM(0xB1);
-    WriteDAT_8(0x05);
-    WriteDAT_8(0x3C);
-    WriteDAT_8(0x3C);
+    WriteDAT_8(0x02);
+    WriteDAT_8(0x35);
+    WriteDAT_8(0x36);
 
     WriteCOM(0xB2);
-    WriteDAT_8(0x05);
-    WriteDAT_8(0x3C);
-    WriteDAT_8(0x3C);
+    WriteDAT_8(0x02);
+    WriteDAT_8(0x35);
+    WriteDAT_8(0x36);
 
     WriteCOM(0xB3);
-    WriteDAT_8(0x05);
-    WriteDAT_8(0x3C);
-    WriteDAT_8(0x3C);
-    WriteDAT_8(0x05);
-    WriteDAT_8(0x3C);
-    WriteDAT_8(0x3C);
+    WriteDAT_8(0x02);
+    WriteDAT_8(0x35);
+    WriteDAT_8(0x36);
+    WriteDAT_8(0x02);
+    WriteDAT_8(0x35);
+    WriteDAT_8(0x36);
 
     WriteCOM(0xB4);     //Dot inversion
-    WriteDAT_8(0x03);
-    WriteDAT_8(0x02);
+    WriteDAT_8(0x00);
 
     WriteCOM(0xC0);
-    WriteDAT_8(0x68);
-    WriteDAT_8(0x08);
+    WriteDAT_8(0xA2);
+    WriteDAT_8(0x02);
     WriteDAT_8(0x84);
 
     WriteCOM(0xC1);
@@ -218,7 +242,7 @@ static void ST7735P3_init_code(void)
     WriteDAT_8(0x00);
 
     WriteCOM(0xC3);
-    WriteDAT_8(0x8D);
+    WriteDAT_8(0x8A);
     WriteDAT_8(0x2A);
 
     WriteCOM(0xC4);
@@ -226,67 +250,49 @@ static void ST7735P3_init_code(void)
     WriteDAT_8(0xEE);
 
     WriteCOM(0xC5);
-    WriteDAT_8(0x18);
+    WriteDAT_8(0x02);
 
     WriteCOM(0xE0);
-    WriteDAT_8(0x03);
-    WriteDAT_8(0x20);
-    WriteDAT_8(0x0A);
-    WriteDAT_8(0x09);
-    WriteDAT_8(0x2D);
-    WriteDAT_8(0x29);
-    WriteDAT_8(0x23);
-    WriteDAT_8(0x28);
+    WriteDAT_8(0x12);
+    WriteDAT_8(0x1C);
+    WriteDAT_8(0x10);
+    WriteDAT_8(0x18);
+    WriteDAT_8(0x33);
+    WriteDAT_8(0x2C);
     WriteDAT_8(0x25);
+    WriteDAT_8(0x28);
+    WriteDAT_8(0x28);
     WriteDAT_8(0x27);
-    WriteDAT_8(0x2E);
-    WriteDAT_8(0x3A);
+    WriteDAT_8(0x2F);
+    WriteDAT_8(0x3C);
     WriteDAT_8(0x00);
-    WriteDAT_8(0x01);
-    WriteDAT_8(0x00);
+    WriteDAT_8(0x03);
+    WriteDAT_8(0x03);
     WriteDAT_8(0x10);
 
     WriteCOM(0xE1);
-    WriteDAT_8(0x02);
-    WriteDAT_8(0x22);
-    WriteDAT_8(0x02);
-    WriteDAT_8(0x04);
-    WriteDAT_8(0x21);
-    WriteDAT_8(0x20);
-    WriteDAT_8(0x1D);
-    WriteDAT_8(0x24);
-    WriteDAT_8(0x27);
-    WriteDAT_8(0x25);
-    WriteDAT_8(0x31);
-    WriteDAT_8(0x3F);
-    WriteDAT_8(0x00);
-    WriteDAT_8(0x00);
-    WriteDAT_8(0x06);
+    WriteDAT_8(0x12);
+    WriteDAT_8(0x1C);
     WriteDAT_8(0x10);
-
-    /* 与 ST7735P3_lvgl_Fill / Fill 一致：COL/ROW 偏移 */
-    ST7735P3_set_full_window();
-
-//    WriteCOM(0x2A);
-//    WriteDAT_8(0);
-//    WriteDAT_8(0);
-//    WriteDAT_8((u8)(LCD_H >> 8));
-//    WriteDAT_8((u8)LCD_H);
-//    WriteCOM(0x2B);
-//    WriteDAT_8(0);
-//    WriteDAT_8(0);
-//    WriteDAT_8((u8)(LCD_W >> 8));
-//    WriteDAT_8((u8)LCD_W);
-
-    WriteCOM(0x35);
+    WriteDAT_8(0x18);
+    WriteDAT_8(0x2D);
+    WriteDAT_8(0x28);
+    WriteDAT_8(0x23);
+    WriteDAT_8(0x28);
+    WriteDAT_8(0x28);
+    WriteDAT_8(0x26);
+    WriteDAT_8(0x2F);
+    WriteDAT_8(0x3B);
     WriteDAT_8(0x00);
+    WriteDAT_8(0x03);
+    WriteDAT_8(0x03);
+    WriteDAT_8(0x10);
 
     WriteCOM(0x3A);     //65k mode
     WriteDAT_8(0x05);
 
-    // MADCTL 由 ST7735P3_set_direction() 统一配置
-
-    WriteCOM(0x21);     //Display inversion on（模组颜色极性）
+    WriteCOM(0x36);
+    WriteDAT_8(0xC8);  //MY=1,MX=1,BGR=1;
 
     WriteCOM(0x29);     //Display on
 
@@ -300,34 +306,11 @@ static void ST7735P3_led_ctrl(u8 status)
     lcd_bl_pinstate(status);
 }
 
-void ST7735P3_test(void)
+static void ST7735P3_prepare_display(void)
 {
     ST7735P3_clear_screen(BLACK);
     lcd_delay(50);//每个屏幕可能会在刷新清屏了，但是屏幕芯片缓存还没刷到屏幕，需要加延时
     lcd_bl_pinstate(1);
-//    while (1) {
-//        os_time_dly(10);
-//        ST7735P3_clear_screen(WHITE);
-//        printf("LCD_ST7735P3_TSET_BLUE\n");
-//        os_time_dly(100);
-//        ST7735P3_clear_screen(DGREEN);
-//        printf("LCD_ST7735P3_TSET_GRED\n");
-//        os_time_dly(100);
-//        ST7735P3_clear_screen(MAROON);
-//        printf("LCD_ST7735P3_TSET_BRRED\n");
-//        os_time_dly(100);
-//        ST7735P3_clear_screen(BLUE);
-//        printf("LCD_ST7735P3_TSET_YELLOW\n");
-//        os_time_dly(100);
-//        ST7735P3_clear_screen(CYAN);
-//        os_time_dly(100);
-//        ST7735P3_clear_screen(YELLOW);
-//        os_time_dly(100);
-//        ST7735P3_clear_screen(BLACK);
-//        os_time_dly(100);
-//        ST7735P3_clear_screen(RED);
-//        os_time_dly(100);
-//    }
 }
 
 static int ST7735P3_init(void)
@@ -335,11 +318,18 @@ static int ST7735P3_init(void)
     printf("LCD_ST7735P3 init_start\n");
     ST7735P3_reset();
     ST7735P3_init_code();
-    ST7735P3_set_direction(ROTATE_DEGREE_0);
+    /* Board/window adaptation, deliberately outside the supplier sequence.
+     * Use MADCTL=08 with the 0..127 window to cover this board's visible area.
+     * Keep supplier power/gamma values unchanged.
+     */
+    WriteCOM(0x36);
+    WriteDAT_8(0x08);
+    printf("[lcd_init] SUPPLIER_BOARD_WINDOW_V2: MADCTL=08; window=0..127; supplier analog params retained\n");
+    printf("[lcd_init] vertical flip enabled; horizontal order unchanged\n");
 #if USE_LCD_TE
     lcd_te_interrupt_init(1);
 #endif
-    ST7735P3_test();
+    ST7735P3_prepare_display();
     printf("LCD_ST7735P3 config succes\n");
     return 0;
 }
