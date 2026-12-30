@@ -1192,7 +1192,8 @@ void sys_vad_event_handler(void *priv)
             ifly_send_pcm = SEND_PCM_STOP;
             aisp_record_callbak(0);
 #ifdef CONFIG_UI_PLAY_EMOJI
-            play_face_emoji(AI_UART_CMD_REC_END);
+            // play_face_emoji(AI_UART_CMD_REC_END);
+            play_face_emoji(AI_UART_CMD_EMOJI_DATA);
 #endif
         }
         sys_vad_active = 0;
