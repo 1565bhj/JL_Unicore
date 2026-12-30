@@ -7,6 +7,13 @@
       "intelliSenseMode": "windows-gcc-x64",
       "cStandard": "${default}",
       "cppStandard": "${default}",
+      "compilerArgs": [
+        "-target",
+        "pi32v2",
+        "-mcpu=r3",
+        "-mfprev1",
+        "-fms-extensions"
+      ],
       "includePath": [
         "${workspaceFolder}/**"
       ],
@@ -18,6 +25,7 @@
         "CONFIG_THREAD_ENABLE",
         "CONFIG_AUDIO_ONCHIP",
         "CONFIG_WIFI_ENABLE",
+        "CONFIG_BT_ENABLE=1",
         "__GCC_PI32V2__",
         "CONFIG_NEW_ECC_ENABLE",
         "CONFIG_EQ_SUPPORT_ASYNC",
@@ -28,7 +36,6 @@
         "CONFIG_JLFAT_ENABLE",
         "CONFIG_RTOS_AND_MM_LIB_CODE_SECTION_IN_SDRAM",
         "CONFIG_NET_ENABLE=1",
-        "CONFIG_BT_ENABLE=1",
         "EVENT_HANDLER_NUM_CONFIG=2",
         "EVENT_TOUCH_ENABLE_CONFIG=0",
         "EVENT_POOL_SIZE_CONFIG=256",
@@ -46,14 +53,12 @@
         "CONFIG_BTCTRLER_TASK_DEL_ENABLE",
         "CONFIG_LMP_CONN_SUSPEND_ENABLE",
         "CONFIG_LMP_REFRESH_ENCRYPTION_KEY_ENABLE",
-        "CONFIG_ITEM_FORMAT_VM"
-      ],
-      "compilerArgs": [
-        "-target",
-        "pi32v2",
-        "-mcpu=r3",
-        "-mfprev1",
-        "-fms-extensions"
+        "CONFIG_ITEM_FORMAT_VM",
+        "JIELI_RTOS",
+        "JIELI_791N_RTOS",
+        "_XOPEN_SOURCE=700",
+        "_GNU_SOURCE",
+        "__ELF__"
       ],
       "browse": {
         "path": [

@@ -1,65 +1,86 @@
 {
-    "version": "2.0.0",
-    "tasks": [
-        {
-            "label": "Build AC791N_WIFI_STORY_MACHINE",
-            "type": "shell",
-            "command": "${workspaceFolder}\\tools\\utils\\make.exe",
-            "args": [
-                "-f",
-                "${workspaceFolder}\\apps\\wifi_story_machine\\board\\wl82\\Makefile"
-            ],
-            "options": {
-                "cwd": "${workspaceFolder}\\apps\\wifi_story_machine\\board\\wl82"
-            },
-            "group": {
-                "kind": "build",
-                "isDefault": true
-            },
-            "problemMatcher": [
-                "$gcc"
-            ],
-            "detail": "Build the AC791N_WIFI_STORY_MACHINE board target and run the board post-build steps"
-        },
-        {
-            "label": "Clean AC791N_WIFI_STORY_MACHINE",
-            "type": "shell",
-            "command": "${workspaceFolder}\\tools\\utils\\make.exe",
-            "args": [
-                "-f",
-                "${workspaceFolder}\\apps\\wifi_story_machine\\board\\wl82\\Makefile",
-                "clean"
-            ],
-            "options": {
-                "cwd": "${workspaceFolder}\\apps\\wifi_story_machine\\board\\wl82"
-            },
-            "problemMatcher": [
-                "$gcc"
-            ],
-            "detail": "Clean the AC791N_WIFI_STORY_MACHINE board target"
-        },
-        {
-            "label": "Rebuild AC791N_WIFI_STORY_MACHINE",
-            "dependsOrder": "sequence",
-            "dependsOn": [
-                "Clean AC791N_WIFI_STORY_MACHINE",
-                "Build AC791N_WIFI_STORY_MACHINE"
-            ],
-            "problemMatcher": [],
-            "detail": "Clean and rebuild the AC791N_WIFI_STORY_MACHINE board target"
-        },
-        {
-            "label": "Download Last Build",
-            "type": "shell",
-            "command": "${workspaceFolder}\\cpu\\wl82\\tools\\download.bat",
-            "args": [
-                "sdk"
-            ],
-            "options": {
-                "cwd": "${workspaceFolder}\\cpu\\wl82\\tools"
-            },
-            "problemMatcher": [],
-            "detail": "Download the most recently built sdk image with the generated board download script"
-        }
-    ]
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Build AC791N_WIFI_STORY_MACHINE (ELF only)",
+      "type": "shell",
+      "command": "${workspaceFolder}\\tools\\utils\\make.exe",
+      "args": [
+        "-f",
+        "${workspaceFolder}\\apps\\wifi_story_machine\\board\\wl82\\Makefile",
+        "all",
+        "VERBOSE=1",
+        "RUN_POST_SCRIPT=echo"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}\\apps\\wifi_story_machine\\board\\wl82"
+      },
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "problemMatcher": [
+        "$gcc"
+      ],
+      "detail": "Build the JL PI32 WL82 firmware ELF without downloading it to a device"
+    },
+    {
+      "label": "Build AC791N_WIFI_STORY_MACHINE and download",
+      "type": "shell",
+      "command": "${workspaceFolder}\\tools\\utils\\make.exe",
+      "args": [
+        "-f",
+        "${workspaceFolder}\\apps\\wifi_story_machine\\board\\wl82\\Makefile",
+        "all",
+        "VERBOSE=1"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}\\apps\\wifi_story_machine\\board\\wl82"
+      },
+      "problemMatcher": [
+        "$gcc"
+      ],
+      "detail": "Build the firmware and run the generated board download script"
+    },
+    {
+      "label": "Clean AC791N_WIFI_STORY_MACHINE",
+      "type": "shell",
+      "command": "${workspaceFolder}\\tools\\utils\\make.exe",
+      "args": [
+        "-f",
+        "${workspaceFolder}\\apps\\wifi_story_machine\\board\\wl82\\Makefile",
+        "clean"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}\\apps\\wifi_story_machine\\board\\wl82"
+      },
+      "problemMatcher": [
+        "$gcc"
+      ],
+      "detail": "Clean the AC791N_WIFI_STORY_MACHINE board target"
+    },
+    {
+      "label": "Rebuild AC791N_WIFI_STORY_MACHINE (ELF only)",
+      "dependsOrder": "sequence",
+      "dependsOn": [
+        "Clean AC791N_WIFI_STORY_MACHINE",
+        "Build AC791N_WIFI_STORY_MACHINE (ELF only)"
+      ],
+      "problemMatcher": [],
+      "detail": "Clean and rebuild the firmware ELF without downloading it"
+    },
+    {
+      "label": "Download Last Build",
+      "type": "shell",
+      "command": "${workspaceFolder}\\cpu\\wl82\\tools\\download.bat",
+      "args": [
+        "sdk"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}\\cpu\\wl82\\tools"
+      },
+      "problemMatcher": [],
+      "detail": "Download the most recently built sdk image"
+    }
+  ]
 }
