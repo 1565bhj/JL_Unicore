@@ -1119,8 +1119,47 @@ unsigned int read_power_key_press(int dly)
 #endif
 }
 
+#ifdef GREEN_LED
+static u16 green_led_timer_id;
+
+static void green_led_toggle(void *priv)
+{
+    static u8 level = 1;
+    level = !level;
+    gpio_direction_output(GREEN_LED, level);
+}
+
+static void green_led_start(void)
+{
+    gpio_direction_output(GREEN_LED, 1);
+    green_led_timer_id = sys_timer_add_to_task("sys_timer", NULL, green_led_toggle, 500);
+}
+
+static void green_led_stop(void)
+{
+    if (green_led_timer_id) {
+        sys_timer_del(green_led_timer_id);
+        green_led_timer_id = 0;
+    }
+    /* Keep the same initial inactive level used before blinking starts. */
+    gpio_direction_output(GREEN_LED, 1);
+}
+#endif
+
 void sys_power_poweroff_wait_powerkey_up(void)
 {
+    /* sys_power_poweroff() waits here while the user keeps holding the key.
+     * Turn off the LCD backlight before that wait so the display goes dark
+     * immediately after the power-off prompt finishes. The actual soft
+     * power-off still waits for key release to avoid an immediate wake-up.
+     */
+#ifdef CONFIG_UI_ENABLE
+    lcd_bl_pinstate(0);
+#endif
+#ifdef GREEN_LED
+    green_led_stop();
+    gpio_direction_output(GREEN_LED, 0);
+#endif
     JL_TIMER1->CON = 0;
     JL_TIMER1->CON = 0;
     JL_TIMER1->CON = 0;
@@ -1409,6 +1448,9 @@ static void board_power_init(void)
     extern void clean_wakeup_source_port(void);
     clean_wakeup_source_port();
     dac_mute_control_init();
+#ifdef GREEN_LED
+    green_led_start();
+#endif
 }
 
 #ifdef CONFIG_DEBUG_ENABLE

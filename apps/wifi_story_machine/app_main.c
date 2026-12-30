@@ -16,6 +16,7 @@
 #include "fs/fs.h"
 #include "ai_uart_ctrol.h"
 #include "qyai_config.h"
+#include "syscfg/syscfg_id.h"
 
 extern int sys_net_channel_read(void);
 extern int wireless_net_init(void);
@@ -24,10 +25,57 @@ extern int flash_protect_check_match(void);
 extern int production_test_io_get(void);
 extern void product_function_app_start(void);
 extern int play_face_emoji(int gif_index);
+extern int touch_adc_init(void);
 extern void lvgl_test_demo(void);
 extern int vbat_check_percent(void);
 extern int user_is_soft_power_off_read(void);
 extern int audio_app_mode_switch(char *name);
+extern void module_enter_product_func_test(void *priv);
+
+#if (defined PRODUCTION_TEST_ENABLE || defined PRODUCTION_ALL_TEST_ENABLE)
+static int factory_first_boot_is_enter(void)
+{
+    const u32 done_magic = 0x46544431UL;
+    u32 flag = 0;
+    int ret;
+
+    ret = syscfg_read(CFG_FACTORY_FIRST_BOOT, &flag, sizeof(flag));
+    if (ret == sizeof(flag)) {
+        if (flag != done_magic) {
+            printf("[factory] invalid boot flag: 0x%x\n", (unsigned int)flag);
+        }
+        return 0;
+    }
+
+    /* Do not treat known VM failures or short records as a first boot. */
+    if (ret > 0 || ret == VM_NOT_INIT || ret == VM_ERR_INIT ||
+        ret == VM_READ_DATA_ERR || ret == VM_ERR_PROTECT ||
+        ret == VM_DATA_LEN_ERR || ret == VM_WRITE_OVERFLOW ||
+        ret == VM_INIT_ALREADY || ret == VM_DEFRAG_ERR) {
+        printf("[factory] boot flag read failed: %d\n", ret);
+        return 0;
+    }
+
+    /* A missing record consumes the first-boot opportunity before testing. */
+    printf("[factory] boot flag missing, read ret=%d\n", ret);
+    flag = done_magic;
+    ret = syscfg_write(CFG_FACTORY_FIRST_BOOT, &flag, sizeof(flag));
+    if (ret != sizeof(flag)) {
+        printf("[factory] boot flag write failed: %d\n", ret);
+        return 0;
+    }
+
+    flag = 0;
+    ret = syscfg_read(CFG_FACTORY_FIRST_BOOT, &flag, sizeof(flag));
+    if (ret != sizeof(flag) || flag != done_magic) {
+        printf("[factory] boot flag verify failed: %d\n", ret);
+        return 0;
+    }
+
+    printf("[factory] first power on, enter module test\n");
+    return 1;
+}
+#endif
 
 
 /* 中断列表 */
@@ -281,11 +329,11 @@ char *app_user_product_name(void)
     return PRODUCT_NAME;
 #endif
     QYAI_CFG_RETURN_STR(CFG_IDX_PRODUCT_NAME);
-#ifdef CONFIG_KWS_ENGLISH
-    return "OverseasTESTBOX";
-#else
-    return "TESTBOX"; //英文名称
-#endif
+// #ifdef CONFIG_KWS_ENGLISH
+//     return "JLTENV100";
+// #else
+//     return "JLTCNV100"; //英文名称
+// #endif
 }
 
 //用户UUID
@@ -295,7 +343,8 @@ char *app_user_product_uuid(void)
     return PRODUCT_UUID;
 #endif
     QYAI_CFG_RETURN_STR(CFG_IDX_PRODUCT_UUID);
-    return NULL; //客户ID
+    // return NULL; //客户ID
+    // return "17223A04"; //客户ID
 }
 
 //产品批次号
@@ -305,7 +354,7 @@ int app_user_product_batch(void)
     return PRODUCT_BATCH; //批次
 #endif
     QYAI_CFG_RETURN_INT(CFG_IDX_PRODUCT_BATCH);
-    return 1; //批次
+    // return 1; //批次
 }
 
 //产品批次的数量，单位K
@@ -315,8 +364,11 @@ int app_user_product_batch_num(void)
     return PRODUCT_NUM; //批次号的数量，单位K
 #endif
     QYAI_CFG_RETURN_INT(CFG_IDX_PRODUCT_NUM);
-    return 1; //批次号的数量，单位K
+    // return 2; //批次号的数量，单位K
 }
+
+
+
 
 /*
  * 应用程序主函数
@@ -335,6 +387,10 @@ void app_main()
         product_test_task_init(2);
         return;
     }
+    // if (system_reset_reason_get() == SYS_RST_VDDIO_PWR_ON && factory_first_boot_is_enter()) {
+    //     module_enter_product_func_test((void *)2);
+    //     return;
+    // }
 #endif
 
 #if (defined TCFG_VBAT_CHECK_EN && TCFG_VBAT_CHECK_EN == 1)
@@ -352,16 +408,25 @@ void app_main()
         sys_power_poweroff(0); //异常重启或者开启第一次插电关机的进入关机
     }
 #endif
-
+    extern u16 vbat_calibrate_level(u16 raw_level);
     int vbat_perc = vbat_check_percent();
-    if (vbat_perc <= 20) { //电压过低
+    u16 bat_val = vbat_calibrate_level(get_vbat_level());
+    if (bat_val <= 330) { //电压过低
         os_time_dly(10);
-        vbat_perc = vbat_check_percent();
-        if (vbat_perc <= 20) { //电压过低
+        bat_val = vbat_calibrate_level(get_vbat_level());
+        if (bat_val <= 330) { //电压过低
             os_time_dly(50);
             sys_power_poweroff(0); //电压过低强制关机
         }
     }
+    // if (vbat_perc <= 20) { //电压过低
+    //     os_time_dly(10);
+    //     vbat_perc = vbat_check_percent();
+    //     if (vbat_perc <= 20) { //电压过低
+    //         os_time_dly(50);
+    //         sys_power_poweroff(0); //电压过低强制关机
+    //     }
+    // }
 #endif
 
     /************************************************************
@@ -533,5 +598,6 @@ void app_main()
 
     audio_app_mode_set(NULL, 1, 0, music_play_res_file("PwrOn.mp3") == 0);
 
+    touch_adc_init();
     puts("-------------app main end-------------\n");
 }
