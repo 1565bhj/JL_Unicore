@@ -1110,7 +1110,8 @@ int ai_net_event_handler(struct net_event *event)
 
 #ifdef CONFIG_UI_PLAY_EMOJI
             extern int play_face_emoji(int index);
-            play_face_emoji(AI_UART_CMD_WIFI_CONNECTED);
+            // play_face_emoji(AI_UART_CMD_WIFI_CONNECTED);
+            play_face_emoji(AI_UART_CMD_EMOJI_DATA);
 #endif
 
 #if (!defined CONFIG_NO_SDRAM_ENABLE && !defined CONFIG_LOW_POWER_ENABLE)
