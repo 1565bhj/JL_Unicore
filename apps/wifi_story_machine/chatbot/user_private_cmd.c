@@ -12,6 +12,11 @@
 #include "app_config.h"
 #include "ai_uart_ctrol.h"
 
+#ifdef CONFIG_UI_PLAY_EMOJI
+extern int play_face_emoji(int avi_index);
+extern void play_face_emoji_loop(int avi_index);
+#endif
+
 static void net_ai_dialogue_resum_page(void *p);
 int tm_instruction_word_callback(char *word, char *asr);
 int ai_uart_cmd_data_push(unsigned char data_type, char *buf, int len);
@@ -378,6 +383,7 @@ int ai_audio_play_start_callback(void)
 #endif
 #ifdef CONFIG_UI_PLAY_EMOJI
     play_face_emoji(AI_UART_CMD_DIALUOGE_PLAY_START);
+    play_face_emoji_loop(AI_UART_CMD_DIALUOGE_PLAY_START);
 #endif
     return 0;
 }
@@ -402,6 +408,7 @@ int ai_audio_play_end_callback(void)
     at_uart_cmd_send(AI_UART_CMD_DIALUOGE_PLAY_END, NULL);
 #endif
 #ifdef CONFIG_UI_PLAY_EMOJI
+    play_face_emoji_loop(-1);
     play_face_emoji(AI_UART_CMD_EMOJI_DATA /*AI_UART_CMD_DIALUOGE_PLAY_END*/);
 #endif
 #ifdef CONFIG_LVGL_UI_ENABLE
@@ -428,7 +435,13 @@ int aisp_record_callbak(int start)
     at_uart_cmd_send(start ? AI_UART_CMD_REC_START : AI_UART_CMD_REC_END, NULL);
 #endif
 #ifdef CONFIG_UI_PLAY_EMOJI
-    play_face_emoji(start ? AI_UART_CMD_REC_START : AI_UART_CMD_REC_END);
+    if (start) {
+        play_face_emoji(AI_UART_CMD_REC_START);
+        play_face_emoji_loop(AI_UART_CMD_REC_START);
+    } else {
+        play_face_emoji_loop(-1);
+        play_face_emoji(AI_UART_CMD_REC_END);
+    }
 #endif
     return 0;
 }

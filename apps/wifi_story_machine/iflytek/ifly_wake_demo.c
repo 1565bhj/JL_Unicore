@@ -211,7 +211,9 @@ extern int net_music_num_clear(void);
 extern void net_music_play_set_stop(void);
 extern void music_buf_play_stop_all(void);
 extern int auto_sleep_check_clear(void);
-
+#ifdef CONFIG_UI_PLAY_EMOJI
+extern void play_face_emoji_loop(int avi_index);
+#endif
 void aisp_resume(void);
 
 int audio_app_all_play_stop_status(char mode);
@@ -1119,6 +1121,7 @@ static void key_vad_pcm_send_set(char start, char noice_note, int vad_end_enable
         if (ifly_send_pcm == SEND_PCM_DOING || ifly_send_pcm == SEND_PCM_START) {
             ifly_send_pcm = SEND_PCM_STOP;
 #ifdef CONFIG_UI_PLAY_EMOJI
+            play_face_emoji_loop(-1);
             play_face_emoji(AI_UART_CMD_REC_END);
 #endif
         }
@@ -1162,9 +1165,6 @@ void sys_vad_event_handler(void *priv)
         if (keyword_start && (ifly_send_pcm == SEND_PCM_STOP || ifly_send_pcm == SEND_PCM_INI)
             && music_buf_play_stop_status() && music_play_stop_status() && !websockets_wait_recv_end_msg()) {
 #endif // ASR_CONTINIU_EN
-#ifdef CONFIG_UI_PLAY_EMOJI
-            play_face_emoji(AI_UART_CMD_REC_START);
-#endif
 #ifdef AI_UART_CMD_CTROL_ENABLE
             ai_uart_cmd_data_push(AI_UART_CMD_REC_START, NULL, 0);
 #endif
@@ -1191,10 +1191,6 @@ void sys_vad_event_handler(void *priv)
             printf("--->SPEAK_STOP = %d \n", ifly_send_pcm);
             ifly_send_pcm = SEND_PCM_STOP;
             aisp_record_callbak(0);
-#ifdef CONFIG_UI_PLAY_EMOJI
-            // play_face_emoji(AI_UART_CMD_REC_END);
-            play_face_emoji(AI_UART_CMD_EMOJI_DATA);
-#endif
         }
         sys_vad_active = 0;
     }
