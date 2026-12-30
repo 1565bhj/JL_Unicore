@@ -8,8 +8,8 @@
       "args": [],
       "stopAtEntry": false,
       "externalConsole": true,
-      "cwd": "c:/Users/Administrator/Desktop/Levi/jieli-chatbot/QYAI_AC_A100_SDK_V1.2.0",
-      "program": "c:/Users/Administrator/Desktop/Levi/jieli-chatbot/QYAI_AC_A100_SDK_V1.2.0/build/Debug/outDebug",
+      "cwd": "e:/Levi/jieli-chatbot/7916/UniCore_cn_V1.0.0/apps/wifi_story_machine",
+      "program": "e:/Levi/jieli-chatbot/7916/UniCore_cn_V1.0.0/apps/wifi_story_machine/build/Debug/outDebug",
       "MIMode": "gdb",
       "miDebuggerPath": "gdb",
       "setupCommands": [
